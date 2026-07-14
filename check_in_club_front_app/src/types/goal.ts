@@ -1,0 +1,353 @@
+// src/types/goal.ts
+
+export interface CreateGoalRequest {
+    title: string;
+    description?: string;
+    userContext?: string;
+    lifestyle?: string;
+    availableTime?: string;
+    hardTime?: string;
+    experienceLevel?: string;
+    pastAttempt?: string;
+    motivation?: string;
+    extraNote?: string;
+    startDate: string;
+    targetDate: string;
+}
+
+export type ActionKind = 'EXECUTION' | 'MEASUREMENT';
+export type TaskStatus = 'PENDING' | 'COMPLETED' | 'SKIPPED' | 'MISSED';
+
+export type VerificationMethod =
+    | 'CHECK_ONLY'
+    | 'TEXT_ONLY'
+    | 'PHOTO_ONLY'
+    | 'PHOTO_TEXT'
+    | 'NUMERIC_ONLY'
+    | 'NUMERIC_PHOTO'
+    | string;
+
+export const GOAL_TYPE_INFO: Record<string, { icon: string; label: string }> = {
+    TYPE_A: { icon: 'flag', label: '수치 도달형' },
+    TYPE_B: { icon: 'bar-chart', label: '누적 산출형' },
+    TYPE_C: { icon: 'hammer', label: '프로젝트 완성형' },
+    TYPE_D: { icon: 'flame', label: '습관 지속형' },
+};
+
+export interface GoalResponse {
+    goalId: number;
+    goalType: 'TYPE_A' | 'TYPE_B' | 'TYPE_C' | 'TYPE_D';
+    title: string;
+    description?: string;
+    raceCourse: string;
+    status: 'GOAL_ACTIVE' | 'PAUSED' | 'COMPLETED' | 'DELETED';
+    completionRate: number;
+    typeSpecificData: Record<string, any>;
+    startDate: string;
+    targetDate: string;
+    progressMessage: string;
+    daysRemaining: number;
+    dDayLabel?: string;
+    createdAt: string;
+    crewId?: number;
+    crewName?: string;
+}
+
+export interface ActionResponse {
+    actionId: number;
+    goalId: number;
+    userId?: number;
+    title: string;
+    description: string;
+    verificationGuide: string;
+    recurrenceRule: string;
+    difficultyLevel: number;
+    currentStreak: number;
+    successfulCheckins: number;
+    totalCheckins?: number;
+    completionRate: number;
+    status: string;
+    nextCheckinDue?: string;
+    createdAt?: string;
+    kind?: ActionKind;
+    verificationMethod?: VerificationMethod;
+    sequenceOrder?: number;
+    milestoneName?: string;
+    rationale?: string;
+}
+
+export interface CandidateAction {
+    actionId: number;
+    sequenceOrder: number;
+    title: string;
+    description: string;
+    verificationGuide: string;
+    recurrenceRule?: string;
+    difficultyLevel?: number;
+    kind?: ActionKind;
+    verificationMethod?: VerificationMethod;
+}
+
+export interface CandidateGroup {
+    candidateGroupId: number;
+    setIndex: number;
+    theme: string;
+    description: string;
+    actions: CandidateAction[];
+}
+
+export interface CheckInRequest {
+    valueReported?: number;
+    note?: string;
+    proofImageUrl?: string;
+}
+
+// ★ 업데이트된 CheckInResponse: 차량 진화 및 EXP 시스템 지원
+export interface CheckInResponse {
+    checkInId: number;
+    taskId: number;
+    actionTitle: string;
+    actionKind: 'EXECUTION' | 'MEASUREMENT';
+    aiFeedback: string;
+    currentStreak: number;
+    distanceEarned: number;
+    goalCompletionRate: number;
+    // 차량 진화 관련 필드 추가
+    expGained: number;
+    totalExp: number;
+    isVehicleUpgraded: boolean;
+    newVehicleLevel: number;
+    newVehicleName: string;
+}
+
+export interface TodayAction {
+    actionId: number;
+    goalId: number;
+    goalTitle: string;
+    actionTitle: string;
+    verificationGuide: string;
+    currentStreak: number;
+    isDoneToday: boolean;
+    difficultyLevel: number;
+}
+
+export interface TodayTask {
+    goalTitle?: string;
+    taskId: number;
+    actionId: number;
+    goalId: number;
+    title: string;
+    description?: string;
+    actionKind: 'EXECUTION' | 'MEASUREMENT';
+    verificationMethod:
+        | 'CHECK_ONLY'
+        | 'TEXT_ONLY'
+        | 'PHOTO_ONLY'
+        | 'PHOTO_TEXT'
+        | 'NUMERIC_ONLY'
+        | 'NUMERIC_PHOTO';
+    status: 'PENDING' | 'COMPLETED' | 'SKIPPED' | 'MISSED';
+    nextCheckinDue?: string;
+    sequenceOrder?: number;
+    milestoneName?: string;
+    rationale?: string;
+}
+
+export interface DailyInspirationResponse {
+    quote: string;
+    author: string;
+    aiAdvice: string;
+}
+
+export interface DashboardResponse {
+    userId: number;
+    username: string;
+    nickname: string;
+    vehicleName: string;
+    vehicleLevel: number;
+    totalDistance: number;
+    currentStreak: number;
+    energy: number;
+    activeGoals: GoalResponse[];
+    todayTasks: TodayTask[];
+    todayCompletedCount: number;
+    todayTotalCount: number;
+    dailyInspiration?: DailyInspirationResponse;
+}
+
+export interface CheckInHistory {
+    checkInId: number;
+    checkinDate: string;
+    note?: string;
+    proofImageUrl?: string;
+    aiFeedback?: string;
+    status: string;
+    valueReported?: number;
+    distanceEarned: number;
+}
+
+export interface ActionDetail {
+    actionId: number;
+    goalId: number;
+    goalTitle: string;
+    title: string;
+    description: string;
+    verificationGuide: string;
+    recurrenceRule: string;
+    difficultyLevel: number;
+    status: string;
+    currentStreak: number;
+    successfulCheckins: number;
+    totalCheckins: number;
+    completionRate: number;
+    nextCheckinDue: string;
+    isDoneToday: boolean;
+    checkInHistory: CheckInHistory[];
+    sequenceOrder?: number;
+    milestoneName?: string;
+    rationale?: string;
+}
+
+export interface AIRecommendationResponse {
+    recommendationId: number;
+    interventionId: number;
+    recommendedTitle: string;
+    recommendedDescription: string;
+    recommendedRecurrenceRule: string;
+    aiReasoning: string;
+    expectedSuccessRate: number;
+    status: 'PENDING' | 'APPROVED' | 'REJECTED';
+    analysisContent: string;
+    triggerReason: string;
+    originalGoalId: number;
+    originalActionId: number;
+    createdAt: string;
+}
+
+export interface CheckInFeedItem {
+    checkInId: number;
+    taskId?: number;
+    actionId?: number;
+    goalId?: number;
+    goalTitle?: string;
+    actionTitle: string;
+    actionKind: 'EXECUTION' | 'MEASUREMENT';
+    checkinDate: string;
+    checkinTime: string;
+    note?: string;
+    proofImageUrl?: string;
+    aiFeedback?: string;
+    status: string;
+    valueReported?: number;
+    distanceEarned: number;
+}
+
+export interface GoalFeedResponse {
+    goalId: number;
+    goalTitle: string;
+    goalType?: string;
+    completionRate: number;
+    targetDate?: string;
+    startDate?: string;
+    daysRemaining: number;
+    progressMessage?: string;
+    totalFeedCount: number;
+    currentStreak: number;
+    consecutiveFailures?: number;
+    feedItems: CheckInFeedItem[];
+}
+
+export interface GoalDayTaskItem {
+    taskId: number;
+    actionId?: number | null;
+    title: string;
+    description?: string;
+    actionKind?: string | null;
+    verificationMethod?: string | null;
+    status: 'PENDING' | 'COMPLETED' | 'MISSED' | string;
+    hasCheckIn?: boolean;
+    checkInId?: number | null;
+    checkInNote?: string | null;
+    distanceEarned?: number | null;
+    checkInStatus?: string | null;
+    valueReported?: number | null;
+}
+
+export interface GoalDayTasksResponse {
+    goalId: number;
+    goalTitle: string;
+    date: string;
+    totalTaskCount: number;
+    completedTaskCount: number;
+    missedTaskCount: number;
+    pendingTaskCount: number;
+    tasks: GoalDayTaskItem[];
+}
+
+export interface GoalCheckinsResponse {
+    goalId: number;
+    goalTitle: string;
+    goalType: string;
+    completionRate: number;
+    daysRemaining: number;
+    progressMessage: string;
+    todayCompletedCount: number;
+    todayTotalCount: number;
+    todayTasks: TodayTask[];
+    recentCheckins: CheckInFeedItem[];
+}
+
+export type HeatmapLevel = 'NONE' | 'LOW' | 'MID' | 'HIGH' | 'FUTURE';
+
+export interface GoalHeatmapDay {
+    date: string;
+    totalTaskCount: number;
+    completedTaskCount: number;
+    completionRate: number;
+    level: HeatmapLevel;
+    future: boolean;
+}
+
+export interface GoalHeatmapResponse {
+    goalId: number;
+    goalTitle: string;
+    startDate: string;
+    endDate: string;
+    totalDays: number;
+    completedDays: number;
+    days: GoalHeatmapDay[];
+}
+
+export interface AIDesignHistoryItem {
+    id: number;
+    goalId: number;
+    completionRateAtTime: number;
+    triggerReason: string;
+    failureSummary: string;
+    designReason: string;
+    createdAt: string;
+}
+
+export interface GoalAIHistoryResponse {
+    goalId: number;
+    items: AIDesignHistoryItem[];
+}
+
+export interface RaceResultReport {
+    reportId: number;
+    goalId: number;
+    goalTitle: string;
+    goalType: string;
+    finalCompletionRate: number;
+    totalCheckins: number;
+    successfulCheckins: number;
+    longestStreak: number;
+    totalDays: number;
+    activeDays: number;
+    aiRedesignCount: number;
+    topFailureReasons: string[];
+    nextActionRecommendation: string;
+    encouragementMessage: string;
+    status: 'COMPLETED' | 'FAILED' | 'PARTIAL';
+    createdAt: string;
+}

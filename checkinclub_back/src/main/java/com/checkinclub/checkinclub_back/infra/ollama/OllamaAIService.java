@@ -1,0 +1,539 @@
+package com.checkinclub.checkinclub_back.infra.ollama;
+
+import com.checkinclub.checkinclub_back.domain.personal.goal.entity.Goal;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientResponseException;
+
+import java.util.List;
+import java.util.Map;
+
+@Service
+@Slf4j
+public class OllamaAIService {
+
+    @Value("${ollama.api.url}")
+    private String apiUrl;
+
+    @Value("${ollama.model}")
+    private String model;
+
+    private final WebClient webClient = WebClient.create();
+    private final ObjectMapper objectMapper = new ObjectMapper();
+
+
+    public String callAi(String prompt) {
+        try {
+            Map<String, Object> requestBody = Map.of(
+                    "model", model,
+                    "messages", List.of(
+                            Map.of("role", "user", "content", prompt)
+                    ),
+                    "stream", false
+            );
+
+            String response = webClient.post()
+                    .uri(apiUrl)
+                    .header("Content-Type", "application/json")
+                    .bodyValue(requestBody)
+                    .retrieve()
+                    .bodyToMono(String.class)
+                    .block();
+
+            JsonNode root = objectMapper.readTree(response);
+
+            String text = root.path("message")
+                    .path("content")
+                    .asText();
+
+            text = text.replaceAll("```json", "")
+                    .replaceAll("```", "")
+                    .trim();
+
+            log.debug("--------------Ollama 응답: {}--------------", text);
+            return text;
+
+        } catch (WebClientResponseException e) {
+            log.error("--------------Ollama API 호출 실패 - status: {}, body: {}--------------", e.getStatusCode(), e.getResponseBodyAsString(), e);
+            throw new RuntimeException("--------------AI 분석 실패: " + e.getStatusCode() + " from POST " + apiUrl + "--------------");
+        } catch (Exception e) {
+            log.error("Ollama API 호출 실패", e);
+            throw new RuntimeException("--------------AI 분석 실패: " + e.getMessage() + "--------------");
+        }
+    }
+
+    //목표 타입 분석
+    public String analyzeGoalType(String userGoal, String userContext) {
+        String prompt = String.format("""
+                해당 사용자의 목표를 분석해서 JSON으로만 응답하세요. 마크다운 없이 순수 JSON만.
+
+                사용자 목표: "%s"
+                사용자 상황: %s
+
+                응답 형식 (이 JSON 구조 그대로 응답)
+                {
+                   "goalType": "TYPE_A 또는 TYPE_B 또는 TYPE_D",
+                   "raceCourse": "레이싱 컨셉 코스명 한국어로",
+                   "typeSpecificData": {
+                     "TYPE_A이면": {"start_value": 숫자, "target_value": 숫자, "current_value": start_value와동일, "unit": "단위", "direction": "DECREASE 또는 INCREASE"},
+                     "TYPE_B이면": {"target_total": 숫자, "current_total": 0, "unit": "단위"},
+                     "TYPE_D이면": {"target_days": 숫자, "success_days": 0, "current_streak": 0}
+                   }
+                }
+
+                타입 판단 기준:
+                - TYPE_A: 특정 수치 달성
+                - TYPE_B: 총량 누적
+                - TYPE_D: 습관 반복
+
+                반드시 JSON만 출력 (``` 금지)
+                """, userGoal, userContext);
+
+        return callAi(prompt);
+    }
+
+    //액션 생성
+    public String generateActions(String goalTitle, String goalType, String typeDataJson, String userContext) {
+        String prompt = String.format("""
+            사용자의 목표를 달성하기 위한 전문적인 '레이싱 코스'를 3단계로 설계해주세요.
+            반드시 JSON만 응답하세요. 마크다운 없이 순수 JSON만.
+
+            목표: "%s"
+            목표 타입: %s
+            목표 데이터: %s
+            사용자 상황: %s
+
+            응답 형식:
+            {
+              "actions": [
+                {
+                  "sequenceOrder": 1,
+                  "milestoneName": "스타트 라인 (Warm-up)",
+                  "title": "액션명",
+                  "description": "액션 설명",
+                  "rationale": "이 단계가 목표 달성에 필요한 이유",
+                  "verificationGuide": "인증 방법 (예: 완료 버튼, 체크박스 등 명확한 기준)",
+                  "recurrenceRule": "DAILY",
+                  "difficultyLevel": 1,
+                  "kind": "EXECUTION"
+                },
+                {
+                  "sequenceOrder": 2,
+                  "milestoneName": "가속 구간 (Main Sprint)",
+                  "title": "액션명",
+                  "description": "설명",
+                  "rationale": "본격적인 성과를 내기 위한 이유",
+                  "verificationGuide": "인증 방법",
+                  "recurrenceRule": "DAILY",
+                  "difficultyLevel": 3,
+                  "kind": "EXECUTION"
+                },
+                {
+                  "sequenceOrder": 3,
+                  "milestoneName": "결승선 체크 (Checkpoint)",
+                  "title": "오늘의 성과 기록",
+                  "description": "실제 수치를 측정하여 결승선까지의 거리를 업데이트합니다.",
+                  "rationale": "객관적인 지표로 성장을 확인하기 위함",
+                  "verificationGuide": "수치 입력 (반드시 숫자로 측정이 가능해야 함)",
+                  "recurrenceRule": "DAILY",
+                  "difficultyLevel": 1,
+                  "kind": "MEASUREMENT"
+                }
+              ]
+            }
+
+             필수 규칙:
+            - 무조건 3개의 액션으로 구성된 하나의 '코스'를 설계할 것
+            - [노력 기반(EXECUTION) 액션의 객관성]: 1단계, 2단계는 사용자의 '노력'을 담은 행동(EXECUTION)이어야 합니다. "열심히 하기" 같이 모호한 표현은 절대 불가하며, "스쿼트 20개 하기", "책 10페이지 읽기" 처럼 행동 자체가 구체적이고 객관적으로 달성 여부를 판단할 수 있어야 합니다.
+            - 1단계(EXECUTION): 엔진 예열을 위한 아주 쉽고 작은 행동 (예: 운동복 입고 사진 찍기, 책상에 5분 앉아있기)
+            - 2단계(EXECUTION): 목표 달성에 직접적인 영향을 주는 핵심 행동 (예: 런닝머신 30분 달리기, 5km 걷기)
+            - [측정 기반(MEASUREMENT) 액션의 객관성]: 3단계는 목표를 향한 성과를 '측정'하는 포인트(MEASUREMENT)입니다. 노력의 결과를 보여주는 명확한 '수치 기록'이어야만 합니다. 
+            - 3단계(MEASUREMENT): 목표 달성 수치를 확인하는 '체크포인트'. 반드시 숫자를 입력할 수 있는 형태여야 함 (예: 아침 공복 체중 측정하기 71.5kg, 모의고사 점수 기록하기 85점)
+            - 모든 액션은 반드시 DAILY (매일 인증)
+            - 레이싱 도구/용어를 적절히 섞어 몰입감을 줄 것 (예: 엔진, 트랙, 피트인, 스퍼트)
+            - 한국어로만 응답
+            - JSON만 출력 (``` 금지)
+            """, goalTitle, goalType, typeDataJson, userContext);
+
+        return callAi(prompt);
+    }
+
+    // 액션 후보 3세트 생성
+    public String generateMultipleActionSets(String goalTitle, String goalType, String typeDataJson, String userContext) {
+        String prompt = String.format("""
+            사용자의 목표를 달성하기 위한 '레이싱 코스' 후보 3가지를 설계해주세요.
+            반드시 JSON만 응답하세요. 마크다운 없이 순수 JSON만.
+
+            목표: "%s"
+            목표 타입: %s
+            목표 데이터: %s
+            사용자 상황: %s
+
+            응답 형식:
+            {
+              "candidateSets": [
+                {
+                  "setIndex": 1,
+                  "theme": "코스 테마명 (예: 가벼운 스타트 코스)",
+                  "description": "이 코스의 특징 한 줄 설명",
+                  "actions": [
+                    {
+                      "sequenceOrder": 1,
+                      "milestoneName": "스타트 라인 (Warm-up)",
+                      "title": "액션명",
+                      "description": "액션 설명",
+                      "rationale": "이 단계가 목표 달성에 필요한 이유",
+                      "verificationGuide": "인증 방법",
+                      "recurrenceRule": "DAILY",
+                      "difficultyLevel": 1,
+                      "kind": "EXECUTION"
+                    },
+                    {
+                      "sequenceOrder": 2,
+                      "milestoneName": "가속 구간 (Main Sprint)",
+                      "title": "액션명",
+                      "description": "설명",
+                      "rationale": "본격적인 성과를 내기 위한 이유",
+                      "verificationGuide": "인증 방법",
+                      "recurrenceRule": "DAILY",
+                      "difficultyLevel": 3,
+                      "kind": "EXECUTION"
+                    },
+                    {
+                      "sequenceOrder": 3,
+                      "milestoneName": "결승선 체크 (Checkpoint)",
+                      "title": "오늘의 성과 기록",
+                      "description": "실제 수치를 측정하여 결승선까지의 거리를 업데이트합니다.",
+                      "rationale": "객관적인 지표로 성장을 확인하기 위함",
+                      "verificationGuide": "수치 입력",
+                      "recurrenceRule": "DAILY",
+                      "difficultyLevel": 1,
+                      "kind": "MEASUREMENT"
+                    }
+                  ]
+                },
+                {
+                  "setIndex": 2,
+                  "theme": "두 번째 코스 테마",
+                  "description": "두 번째 코스 특징",
+                  "actions": [ /* 동일 구조 */ ]
+                },
+                {
+                  "setIndex": 3,
+                  "theme": "세 번째 코스 테마",
+                  "description": "세 번째 코스 특징",
+                  "actions": [ /* 동일 구조 */ ]
+                }
+              ]
+            }
+
+            필수 규칙:
+            - 3가지 코스는 서로 다른 접근 방식으로 구성 (예: 강도 낮음/중간/높음, 아침형/저녁형, 혼자/도구활용 등)
+            - 각 코스는 반드시 3개 액션 (EXECUTION x2 + MEASUREMENT x1)
+            - EXECUTION 액션은 구체적이고 객관적인 행동 (모호한 표현 금지)
+            - 1단계: 쉬운 워밍업, 2단계: 핵심 행동, 3단계: 수치 측정
+            - 모든 액션은 DAILY
+            - 한국어로만 응답
+            - JSON만 출력 (``` 금지)
+            """, goalTitle, goalType, typeDataJson, userContext);
+
+        return callAi(prompt);
+    }
+
+    // 추가 설문 생성
+    public String generateAdditionalSurvey(
+            String goalTitle,
+            String lifestyle,
+            String availableTime,
+            String hardTime,
+            String experienceLevel,
+            String pastAttempt,
+            String extraNote
+    ) {
+        String prompt = String.format("""
+            사용자의 목표와 기본 상황을 보고, 더 정확한 행동 코스 설계를 위한
+            추가 질문 2~3개를 만들어주세요.
+            반드시 JSON만 응답하세요. 마크다운 없이 순수 JSON만.
+
+            목표: "%s"
+            직업: %s
+            하루 가용 시간: %s
+            힘든 시간대: %s
+            경험 수준: %s
+            과거 시도: %s
+            추가 메모: %s
+
+            응답 형식:
+            {
+              "questions": [
+                {
+                  "id": "q1",
+                  "question": "질문 내용",
+                  "options": ["선택지1", "선택지2", "선택지3"]
+                }
+              ]
+            }
+
+            규칙:
+            - 질문은 2~3개만 (초과 금지)
+            - 목표와 기본 설문을 분석해서 행동 설계에 꼭 필요한 것만 질문
+            - 선택지는 2~4개
+            - 선택지는 짧고 명확하게
+            - 한국어로만
+            - JSON만 출력 (``` 금지)
+
+            예시 (다이어트 + 직장인 + 저녁 힘듦):
+            Q1: "점심시간을 운동에 활용할 수 있나요?"
+                → ["30분 가능", "1시간 가능", "불가능"]
+            Q2: "식단 관리에서 가장 어려운 점은?"
+                → ["야식", "회식", "불규칙한 식사", "간식"]
+            Q3: "주말 운동은 가능한가요?"
+                → ["가능", "가끔 가능", "불가능"]
+            """,
+                goalTitle,
+                lifestyle,
+                availableTime,
+                hardTime,
+                experienceLevel,
+                pastAttempt,
+                extraNote != null ? extraNote : "없음"
+        );
+
+        return callAi(prompt);
+    }
+
+    //체크인 피드백 생성
+    public String generateCheckinFeedback(String actionTitle, int streak) {
+        String prompt = String.format("""
+                레이서가 오늘 액션을 완주했습니다!
+                다음내용을 "한국어"로만 대답해주세요!
+
+                조건:
+                - 레이싱 컨셉
+                - 이모지 포함
+                - 무조건 한국어로만 대답해주세요(특별한 경우 영어 사용가능 , 한자는 절대로 금지)
+                - 5줄 내외로 사용자의 상황과 진행한 체크인 행동에 대한 조언 및 피드백 
+             
+
+                완주한 액션: %s
+                연속 완주: %d일
+                """, actionTitle, streak);
+
+        return callAi(prompt);
+    }
+
+    // 실패 패턴 분석 + 액션 재설계 (기존 목표 유지)
+    public String analyzeAndRedesignActions(
+            String username,
+            int consecutiveFailures,
+            List<String> goalTitles,
+            List<String> failingActionTitles,
+            int energy,
+            String contextSummary,
+            String previousDesignSummary
+    ) {
+        String prompt = String.format("""
+        레이서가 기존 목표를 달성하지 못하고 있습니다.
+        기존 목표는 유지하되, 더 달성하기 쉬운 행동(액션)으로 재설계해주세요.
+        반드시 JSON만 응답하세요. 마크다운 없이 순수 JSON만.
+
+        레이서 정보:
+        - 이름: %s
+        - 연속 실패 횟수: %d회
+        - 현재 에너지: %d
+        - 유지할 목표들: %s
+        - 실패 중인 액션들: %s
+
+        사용자 상황:
+        %s
+
+        이전 설계 기록:
+        %s
+
+        응답 형식:
+        {
+          "analysisContent": "실패 원인 분석 (이전 설계 기록과 사용자 상황 반영)",
+          "redesignedActions": [
+            {
+              "originalActionTitle": "기존 액션명",
+              "newActionTitle": "재설계된 새 액션명",
+              "newActionDescription": "새 액션 설명",
+              "newVerificationGuide": "인증 방법",
+              "newRecurrenceRule": "DAILY",
+              "newDifficultyLevel": 1,
+              "kind": "EXECUTION 또는 MEASUREMENT",
+              "aiReasoning": "왜 이렇게 바꿨는지 (이전 설계와 비교해서)",
+              "expectedSuccessRate": 70
+            }
+          ]
+        }
+
+        재설계 규칙:
+        - 레이서의 에너지가 낮으므로, 기존보다 훨씬 달성하기 쉬운 '완만한 코스'로 재구성할 것
+        - 이전 설계 기록을 반드시 참고해서 같은 실수 반복 금지
+        - 사용자 힘든 시간대 피해서 설계
+        - 기존 목표 방향성은 유지하되, 액션은 아주 작고 현실적인 '베이비 스텝'으로
+        - 난이도 반드시 1~2 수준으로 대폭 하향
+        - [객관적 행동 제한 (매우 중요)]: "조금씩 하기", "노력하기" 등의 추상적인 단어 사용을 엄격히 금지합니다. 단 1분을 하더라도 "1분 동안 명상하기" 처럼 사용자가 O/X 또는 숫자 입력으로 달성 여부를 명확히 판단할 수 있는 행동만 작성하세요.
+        - 측정형(MEASUREMENT) 액션 1개 반드시 포함하여 결승선 진척도를 기록하게 할 것. 이는 무조건 측정이 가능한 숫자 단위를 수반해야 함 (예: "매일 체중 측정(Checkpoint)").
+        - 나머지 재설계 액션은 노력형(EXECUTION)으로 구성하며, O/X로 확인 가능한 명확한 행동 규칙(예: "모닝콜 즉시 1번만 끄기", "스쿼트 5개 기록하기")을 가질 것.
+        - 모든 액션은 DAILY (매일 인증 가능)
+        - 레이싱 컨셉 언어 유지 (예: 피트인 후 재정비, 코스 수정, 페이스 조절)
+        - 한국어로만 응답
+        - JSON만 출력 (``` 금지)
+        """,
+                username,
+                consecutiveFailures,
+                energy,
+                String.join(", ", goalTitles),
+                String.join(", ", failingActionTitles),
+                contextSummary,
+                previousDesignSummary
+        );
+
+        return callAi(prompt);
+    }
+
+    private String buildRecommendationPrompt(Goal goal, String mode, Long taskId, String reason) {
+        return """
+        당신은 CheckInClub의 AI 감독관입니다.
+        반드시 JSON만 응답하세요. 마크다운 없이 순수 JSON만.
+
+        목표: %s
+        설명: %s
+        모드: %s
+        실패한 taskId: %s
+        실패 이유: %s
+
+        응답 형식:
+        {
+          "analysisContent": "실패 원인 분석",
+          "triggerReason": "실패 이유 요약",
+          "recommendations": [
+            {
+              "recommendedTitle": "추천 액션 제목",
+              "recommendedDescription": "추천 액션 설명",
+              "recommendedRecurrenceRule": "DAILY",
+              "aiReasoning": "왜 이렇게 추천하는지",
+              "expectedSuccessRate": 78
+            }
+          ]
+        }
+
+        규칙:
+        - recommendations는 1~3개
+        - recommendedRecurrenceRule은 무조건 DAILY로 실천할 수 있는 행동
+        - expectedSuccessRate는 0~100 숫자
+        - 한국어만 사용
+        - JSON만 출력
+        """.formatted(
+                goal.getTitle(),
+                goal.getDescription(),
+                mode,
+                taskId,
+                reason
+        );
+    }
+
+    public String generateRecommendations(Goal goal, String mode, Long taskId, String reason) {
+        String prompt = buildRecommendationPrompt(goal, mode, taskId, reason);
+        return callAi(prompt);
+    }
+
+    public String generateRaceReport(
+            String goalTitle,
+            String goalType,
+            String startDate,
+            String targetDate,
+            int totalDays,
+            double finalCompletionRate,
+            int successfulCheckins,
+            int totalCheckins,
+            int longestStreak,
+            int aiRedesignCount,
+            List<String> failureSummaries
+    ) {
+        String failureSummaryText = failureSummaries.isEmpty()
+                ? "없음"
+                : String.join("\n- ", failureSummaries);
+
+        String prompt = String.format("""
+                너는 목표 달성 코치 AI야. 사용자의 레이스(목표 기간) 데이터를 분석해서
+                사후 보고서를 작성해줘. 한국어로, 따뜻하고 구체적으로 작성해.
+                반드시 JSON만 응답하세요. 마크다운 없이 순수 JSON만.
+
+                [데이터]
+                - 목표: %s (%s)
+                - 기간: %s ~ %s (%d일)
+                - 최종 달성률: %.1f%%
+                - 체크인 성공/전체: %d/%d
+                - 최장 연속: %d일
+                - AI 재설계 횟수: %d회
+                - 실패 구간 요약:
+                - %s
+
+                [출력 형식 - JSON]
+                {
+                  "topFailureReasons": ["실패 원인 1 (1문장)", "실패 원인 2 (1문장)"],
+                  "nextActionRecommendation": "다음 레이스를 위한 구체적인 전략 (2~3문장)",
+                  "encouragementMessage": "격려 메시지 (1~2문장, 따뜻하게)"
+                }
+
+                규칙:
+                - topFailureReasons는 1~2개
+                - 한국어로만 응답
+                - JSON만 출력 (``` 금지)
+                """,
+                goalTitle, goalType,
+                startDate, targetDate, totalDays,
+                finalCompletionRate,
+                successfulCheckins, totalCheckins,
+                longestStreak,
+                aiRedesignCount,
+                failureSummaryText
+        );
+
+        return callAi(prompt);
+    }
+    /*
+    public String generateDailyInspirationAdvice(String quote, String author, String nickname, int streak, int successRate) {
+        String prompt = String.format("""
+                사용자에게 오늘의 명언을 들려주고, 유저의 현재 성과를 실시간으로 반영하여 격려의 한마디를 해주세요.
+                반드시 "레이싱 컨셉"을 유지하고, 200자 내외의 한국어로만 친근하게 대답하세요.
+
+                오늘의 명언: "%s" (%s)
+                레이서 닉네임: %s
+                현재 연속 완주(Streak): %d일
+                최근 주간 달성률: %d%%
+
+                요구사항:
+                - 명언의 의미를 레이서의 상황과 연결할 것
+                - 스트릭이 높으면 칭찬하고, 낮으면 응원할 것
+                - 이모지를 적절히 사용하여 생동감을 줄 것
+                """, quote, author, nickname, streak, successRate);
+
+        return callAi(prompt);
+    }
+     */
+    public String generateDailyInspirationAdvice(String quote, String author, String nickname, int streak, int successRate) {
+        String prompt = String.format("""
+                당신은 'CheckInClub'의 열정적인 레이싱 감독관입니다.
+                **반드시 모든 응답을 한국어로만 작성하세요. 영어를 절대 사용하지 마세요.**
+                
+                [오늘의 명언]: "%s" (%s)
+                [레이서 정보]: 닉네임 %s, 스트릭 %d일, 주간 달성률 %d%%
+                
+                요구사항:
+                1. 명언의 의미를 레이서의 현재 상황과 연결하여 한국어로 격려하세요.
+                2. "풀악셀", "체커기", "피트인" 같은 레이싱 용어를 섞어 아주 열정적인 톤으로 말하세요.
+                3. 친근한 한국어 구어체(~해요, ~보세요)를 사용하고 이모지를 3개 이상 넣어주세요.
+                4. **명언이 영어라도 설명과 격려 멘트는 무조건 100%% 한국어로만 응답하세요.**
+                """, quote, author, nickname, streak, successRate);
+
+        return callAi(prompt);
+    }
+}

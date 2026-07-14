@@ -1,0 +1,271 @@
+import { useCallback, useState } from 'react';
+import { useLocalSearchParams, useRouter, useFocusEffect } from 'expo-router';
+import crewService from '@/services/CrewService';
+import goalService from '@/services/goalService';
+import profileService from '@/services/profileService';
+import { Alert } from 'react-native';
+import type { ProfileResponse } from '@/types/profile';
+import type { TabType } from '@/types/crew';
+
+export const useMyCrew = () => {
+    const params = useLocalSearchParams();
+    const router = useRouter();
+
+    const crewId = Number(params.id);
+
+    const [activeTab, setActiveTab] = useState<TabType>('dashboard');
+    const [crewDetail, setCrewDetail] = useState<any>(null);
+    const [realMembers, setRealMembers] = useState<any[]>([]);
+    const [loading, setLoading] = useState(true);
+    const [designModalVisible, setDesignModalVisible] = useState(false);
+    const [feeds, setFeeds] = useState<any[]>([]);
+    const [myGoal, setMyGoal] = useState<any>(null);
+    const [leaderboard, setLeaderboard] = useState<any[]>([]);
+    const [myProfile, setMyProfile] = useState<ProfileResponse | null>(null);
+
+    const loadCrewData = useCallback(async () => {
+        if (!crewId) return;
+        setLoading(true);
+        try {
+            const [detail, membersData, feedData, goalData, leaderboardData, profileData] = await Promise.all([
+                crewService.getCrewDetail(crewId),
+                crewService.getCrewMembers(crewId),
+                crewService.getCrewFeed(crewId),
+                goalService.getMyGoalInCrew(crewId).catch(() => null),
+                crewService.getCrewLeaderboard(crewId).catch(() => []),
+                profileService.getMyProfile().catch(() => null),
+            ]);
+            const normalizedFeeds = (feedData ?? []).map((f: any) => ({
+                ...f,
+                nickname: f.nickname ?? f.memberNickname ?? f.userNickname ?? f.username ?? f.name ?? null,
+                profileImageUrl: f.profileImageUrl ?? f.memberProfileImageUrl ?? f.userProfileImageUrl ?? null,
+                checkinDate: f.checkinDate ?? f.checkinTime ?? f.createdAt ?? null,
+            }));
+            if (__DEV__ && normalizedFeeds.length > 0) {
+                console.log('[CrewFeed] raw sample:', JSON.stringify(feedData[0], null, 2));
+            }
+            setCrewDetail(detail);
+            setRealMembers(membersData);
+            setFeeds(normalizedFeeds);
+            setMyGoal(goalData);
+            setLeaderboard(leaderboardData ?? []);
+            setMyProfile(profileData);
+        } catch (error) {
+            console.error('크루 데이터 로드 실패:', error);
+        } finally {
+            setLoading(false);
+        }
+    }, [crewId]);
+
+    useFocusEffect(
+        useCallback(() => {
+            loadCrewData();
+        }, [loadCrewData])
+    );
+
+    const crewStatus: string = crewDetail?.status ?? 'RECRUITING';
+
+    const crewInfo = {
+        title: crewDetail?.name || '로딩 중...',
+        description: crewDetail?.description || '설명을 불러오는 중입니다.',
+        rule: '매일 오전 6시~8시, 1개 이상 Action 인증',
+        myName: myProfile?.nickname || myProfile?.username || '나',
+        myLevel: `Lv.${myProfile?.vehicleLevel ?? 1}`,
+        consecutiveDays: myProfile?.currentStreak ?? 0,
+        coverImageUrl: crewDetail?.coverImageUrl,
+    };
+
+    const memberProgress = crewDetail?.members || [
+        { id: 1, name: '나', progress: 0, isMe: true },
+    ];
+
+    const myActions =
+        myGoal?.actions?.map((action: any) => ({
+            id: action.actionId,
+            title: action.title,
+            desc: action.description ?? '',
+            difficultyLevel: action.difficultyLevel ?? 1,
+            recurrenceRule: action.recurrenceRule ?? 'DAILY',
+            currentStreak: action.currentStreak ?? 0,
+            completionRate: action.completionRate ?? 0,
+            successfulCheckins: action.successfulCheckins ?? 0,
+            kind: action.kind ?? 'EXECUTION',
+        })) || [];
+
+    const members = realMembers.map((member: any) => ({
+        id: member.userId,
+        name: member.nickname || member.username,
+        role: member.role,
+        profileImageUrl: member.profileImageUrl,
+        courseActions: member.courseActions || [],
+    }));
+
+    const isLeader =
+        crewDetail?.isLeader === true ||
+        realMembers.some((m: any) => m.userId === myProfile?.userId && m.role === 'LEADER');
+
+    const myCheckIns = crewDetail?.myCheckIns || [];
+    const myNickname = myProfile?.nickname || myProfile?.username;
+    const myFeeds = myNickname
+        ? feeds.filter((f) => f.nickname === myNickname)
+        : feeds.filter((f) => f.isMyCheckin === true);
+
+    const handleGoToSettings = () => {
+        router.push({
+            pathname: '/crew/CrewSettingScreen',
+            params: { id: String(crewId) },
+        });
+    };
+
+    const handleGoToAiRedesign = () => {
+        if (!myGoal?.goalId) {
+            Alert.alert('안내', '먼저 레이스 코스를 설계해주세요.');
+            return;
+        }
+        router.push({
+            pathname: '/ai/AiRecommendationScreen',
+            params: {
+                goalId: String(myGoal.goalId),
+                goalTitle: crewDetail?.name ?? '',
+                mode: 'redesign',
+            },
+        });
+    };
+
+    const handleGoToCheckIn = (actionId: number) => {
+        if (!myGoal?.goalId) {
+            Alert.alert('안내', '먼저 레이스 코스를 설계해주세요.');
+            return;
+        }
+        router.push({
+            pathname: '/goal/[goalId]/GoalFeedScreen',
+            params: { goalId: String(myGoal.goalId), focusActionId: String(actionId) },
+        });
+    };
+
+    const handleToggleLike = async (checkInId: number, isLiked: boolean) => {
+        setFeeds((prev) =>
+            prev.map((f) =>
+                f.checkInId === checkInId
+                    ? { ...f, isLikedByMe: !isLiked, likeCount: Math.max(0, (f.likeCount ?? 0) + (isLiked ? -1 : 1)) }
+                    : f
+            )
+        );
+        try {
+            if (isLiked) {
+                await crewService.unlikeCheckIn(checkInId);
+            } else {
+                await crewService.likeCheckIn(checkInId);
+            }
+        } catch {
+            setFeeds((prev) =>
+                prev.map((f) =>
+                    f.checkInId === checkInId
+                        ? { ...f, isLikedByMe: isLiked, likeCount: Math.max(0, (f.likeCount ?? 0) + (isLiked ? 1 : -1)) }
+                        : f
+                )
+            );
+        }
+    };
+
+    const handleToggleReaction = async (checkInId: number, emoji: string) => {
+        const isHeart = emoji === '❤️' || emoji === '\u2764\uFE0F';
+
+        setFeeds((prev) =>
+            prev.map((f) => {
+                if (f.checkInId !== checkInId) return f;
+
+                const myReactions = f.myReactions || [];
+                const reactionCounts = { ...f.reactionCounts };
+                const hasReacted = myReactions.includes(emoji);
+
+                const nextReactions = hasReacted
+                    ? myReactions.filter((r: string) => r !== emoji)
+                    : [...myReactions, emoji];
+
+                reactionCounts[emoji] = Math.max(0, (reactionCounts[emoji] || 0) + (hasReacted ? -1 : 1));
+
+                return {
+                    ...f,
+                    myReactions: nextReactions,
+                    reactionCounts,
+                    ...(isHeart && {
+                        isLikedByMe: !hasReacted,
+                        likeCount: reactionCounts[emoji],
+                    }),
+                };
+            })
+        );
+
+        try {
+            await crewService.toggleReaction(checkInId, emoji);
+            console.log(`[Reaction DB 저장 완] 체크인 ${checkInId} -> 이모지: ${emoji}`);
+        } catch (error) {
+            console.error('리액션 DB 반영 실패, 원래대로 롤백합니다.', error);
+
+            setFeeds((prev) =>
+                prev.map((f) => {
+                    if (f.checkInId !== checkInId) return f;
+                    const myReactions = f.myReactions || [];
+                    const reactionCounts = { ...f.reactionCounts };
+                    const hadReactedBefore = !myReactions.includes(emoji);
+
+                    const rollbackReactions = hadReactedBefore
+                        ? [...myReactions, emoji]
+                        : myReactions.filter((r: string) => r !== emoji);
+
+                    reactionCounts[emoji] = Math.max(0, (reactionCounts[emoji] || 0) + (hadReactedBefore ? 1 : -1));
+
+                    return {
+                        ...f,
+                        myReactions: rollbackReactions,
+                        reactionCounts,
+                        ...(isHeart && {
+                            isLikedByMe: hadReactedBefore,
+                            likeCount: reactionCounts[emoji],
+                        }),
+                    };
+                })
+            );
+            Alert.alert('오류', '이모지 반영 중 서버 통신에 실패했습니다.');
+        }
+    };
+
+    const handleOpenComments = (checkInId: number) => {
+        console.log(`LOG [Comments 클릭] 체크인 ID: ${checkInId}번 댓글창 이동 시작`);
+
+        router.push({
+            pathname: '/crew/CrewComment',
+            params: { checkInId: String(checkInId) }
+        });
+    };
+
+    return {
+        crewId,
+        activeTab,
+        setActiveTab,
+        crewInfo,
+        crewStatus,
+        memberProgress,
+        myActions,
+        members,
+        feeds,
+        myCheckIns,
+        myFeeds,
+        myProfile,
+        leaderboard,
+        isLeader,
+        loading,
+        loadCrewData,
+        myGoalId: myGoal?.goalId ?? null,
+        handleGoToSettings,
+        handleGoToAiRedesign,
+        handleGoToCheckIn,
+        handleToggleLike,
+        handleToggleReaction,
+        handleOpenComments,
+        designModalVisible,
+        setDesignModalVisible,
+        onDesignSuccess: loadCrewData,
+    };
+};

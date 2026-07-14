@@ -1,0 +1,76 @@
+package com.checkinclub.checkinclub_back.api;
+
+import com.checkinclub.checkinclub_back.domain.personal.goal.dto.response.GoalHistoryResponse;
+import com.checkinclub.checkinclub_back.domain.personal.goal.service.GoalMedalService;
+import com.checkinclub.checkinclub_back.domain.personal.user.dto.request.FindIdRequest;
+import com.checkinclub.checkinclub_back.domain.personal.user.dto.request.FindPasswordRequest;
+import com.checkinclub.checkinclub_back.domain.personal.user.dto.request.LoginRequest;
+import com.checkinclub.checkinclub_back.domain.personal.user.dto.request.PushTokenRequest;
+import com.checkinclub.checkinclub_back.domain.personal.user.dto.request.SignupRequest;
+import com.checkinclub.checkinclub_back.domain.personal.user.dto.response.FindIdResponse;
+import com.checkinclub.checkinclub_back.domain.personal.user.dto.response.FindPasswordResponse;
+import com.checkinclub.checkinclub_back.domain.personal.user.dto.response.LogoutResponse;
+import com.checkinclub.checkinclub_back.domain.personal.user.dto.response.UserResponse;
+import com.checkinclub.checkinclub_back.domain.personal.user.service.UserService;
+import com.checkinclub.checkinclub_back.global.common.response.ApiResponse;
+import com.checkinclub.checkinclub_back.global.security.SecurityUtil;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/users")
+@RequiredArgsConstructor
+public class UserController {
+
+    private final UserService userService;
+    private final GoalMedalService goalMedalService;
+
+    @PostMapping("/signup")
+    public ApiResponse<UserResponse> signup(@Valid @RequestBody SignupRequest signupRequest) {
+        UserResponse response = userService.createUser(signupRequest);
+        return ApiResponse.raceSuccess(response, "회원가입이 완료되었습니다.");
+    }
+
+    @PostMapping("/login")
+    public ResponseEntity<UserResponse> login(@Valid @RequestBody LoginRequest loginRequest) {
+        UserResponse response = userService.login(loginRequest);
+        return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/find-id")
+    public ApiResponse<FindIdResponse> findId(@Valid @RequestBody FindIdRequest request) {
+        FindIdResponse response = userService.findId(request);
+        return ApiResponse.success(response, "아이디 조회가 완료되었습니다.");
+    }
+
+    @PostMapping("/reset-password")
+    public ApiResponse<FindPasswordResponse> resetPassword(@Valid @RequestBody FindPasswordRequest request) {
+        FindPasswordResponse response = userService.resetPassword(request);
+        return ApiResponse.success(response, "비밀번호가 재설정되었습니다.");
+    }
+
+    @PostMapping("/me/push-token")
+    public ResponseEntity<Void> updatePushToken(@RequestBody PushTokenRequest request) {
+        Long userId = SecurityUtil.getCurrentUserId();
+        userService.updatePushToken(userId, request.getPushToken());
+        return ResponseEntity.ok().build();
+    }
+
+    @GetMapping("/{userId}/goals/history")
+    public ApiResponse<GoalHistoryResponse> getGoalHistory(@PathVariable Long userId) {
+        GoalHistoryResponse response = goalMedalService.getGoalHistory(userId);
+        return ApiResponse.success(response, "유저 레이스 이력을 조회했습니다.");
+    }
+
+    @GetMapping("/test")
+    public ResponseEntity<String> test() {
+        return ResponseEntity.ok("인증된 사용자만 접근 가능합니다.");
+    }
+
+    @PostMapping("/logout")
+    public ApiResponse<LogoutResponse> logout() {
+        return ApiResponse.success(new LogoutResponse(true), "로그아웃이 완료되었습니다.");
+    }
+}
